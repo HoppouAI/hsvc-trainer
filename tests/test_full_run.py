@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -22,6 +23,10 @@ def start(work, *extra):
 def follow(p, act=None, at=0):
     """Reads events until the run ends, and calls ``act`` once training reaches step ``at``."""
     events = []
+    # a hung run fails the test instead of blocking it forever
+    timer = threading.Timer(150, p.kill)
+    timer.daemon = True
+    timer.start()
     for line in p.stdout:
         e = json.loads(line)
         events.append(e)

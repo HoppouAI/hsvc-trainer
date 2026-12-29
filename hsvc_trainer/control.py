@@ -4,8 +4,27 @@ from __future__ import annotations
 
 import os
 import signal
-import sys
 import threading
+import time
+
+
+def _waiting_input() -> bytes | None:
+    """What already arrived on stdin, empty when nothing did, None once it is closed."""
+    if os.name != "nt":
+        import select
+
+        if not select.select([0], [], [], 0.0)[0]:
+            return b""
+        return os.read(0, 4096) or None
+    import ctypes
+    import msvcrt
+
+    # a blocked read on a windows pipe freezes every dll that looks at stdin while loading, so peek first
+    ready = ctypes.c_ulong(0)
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(0))
+    if not ctypes.windll.kernel32.PeekNamedPipe(handle, None, 0, None, ctypes.byref(ready), None):
+        return None
+    return os.read(0, min(4096, ready.value)) if ready.value else b""
 
 
 class StopRequested(Exception):
@@ -33,9 +52,17 @@ class StopControl:
         self.request("signal")
 
     def _read_stdin(self) -> None:
+        held = b""
         try:
-            for line in sys.stdin:
-                if line.strip().lower() in ("stop", "quit", "exit"):
+            while True:
+                chunk = _waiting_input()
+                if chunk is None:
+                    return
+                if not chunk:
+                    time.sleep(0.25)
+                    continue
+                *lines, held = (held + chunk).split(b"\n")
+                if any(line.strip().lower() in (b"stop", b"quit", b"exit") for line in lines):
                     self.request("stdin")
                     return
         except (OSError, ValueError):
