@@ -148,7 +148,7 @@ def test_detector_stops_on_a_plateau():
 def test_detector_catches_overtraining_and_keeps_the_low_point():
     step, why, d = run_detector(lambda s: 0.5 + abs(s - 1000) / 5000, noise=0.002)
     assert why == "overtraining" and 1000 < step < 1800
-    assert 900 <= d.best_step <= 1200
+    assert 900 <= d.best_step <= d.kept_step <= 1250
 
 
 def test_one_bad_check_does_not_stop_the_run():

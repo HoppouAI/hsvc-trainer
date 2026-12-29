@@ -21,14 +21,18 @@ class OvertrainingDetector:
         self.rises = 0
         self.best_score = float("inf")
         self.best_step = -1
+        self.kept_step = -1
 
     def add(self, step: int, scores: Sequence[float]) -> dict:
         self.recent = [*self.recent, [float(s) for s in scores]][-self.smooth :]
         now = np.mean(self.recent, axis=0)
         score = float(now.mean())
-        is_best = score < self.best_score
-        if is_best:
+        if score < self.best_score:
             self.best_score, self.best_step = score, int(step)
+        # scores this close sound the same, and the later one had more time to learn the voice
+        keep = score <= self.best_score * (1.0 + self.min_gain)
+        if keep:
+            self.kept_step = int(step)
         verdict, stop = "improving", ""
         if self.reference is None:
             self.reference, self.gain_step = now.tolist(), int(step)
@@ -52,13 +56,13 @@ class OvertrainingDetector:
             elif step - self.gain_step >= self.patience_steps:
                 stop = "no_longer_improving"
         return {
-            "score": score, "raw_score": float(np.mean(scores)), "is_best": is_best, "best_score": self.best_score,
-            "best_step": self.best_step, "verdict": verdict, "steps_without_gain": int(step) - self.gain_step, "stop": stop,
+            "score": score, "raw_score": float(np.mean(scores)), "keep": keep, "kept_step": self.kept_step,
+            "best_score": self.best_score, "best_step": self.best_step, "verdict": verdict, "steps_without_gain": int(step) - self.gain_step, "stop": stop,
         }
 
     def state_dict(self) -> dict:
         return dict(self.__dict__)
 
     def load_state_dict(self, state: dict) -> None:
-        for k in ("recent", "reference", "gain_step", "rises", "best_score", "best_step"):
+        for k in ("recent", "reference", "gain_step", "rises", "best_score", "best_step", "kept_step"):
             setattr(self, k, state[k])

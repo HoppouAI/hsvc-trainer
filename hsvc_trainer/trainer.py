@@ -259,7 +259,7 @@ class Trainer:
         result = self.detector.add(self.step, self._evaluate())
         if not np.isfinite(result["raw_score"]):
             raise TrainerError("training_diverged", "The training became unstable. Try again with a lower learning rate.")
-        if result["is_best"]:
+        if result["keep"]:
             self.best = {
                 "step": self.step,
                 "weights": {k: v.detach().to("cpu", copy=True) for k, v in self.nets.ema_g.state_dict().items()},
@@ -396,7 +396,7 @@ class Trainer:
             losses={k: v for k, v in m.items() if k not in ("skipped", "grad_norm_g", "grad_norm_d")},
             grad_norms={"generator": m["grad_norm_g"], "discriminator": m["grad_norm_d"]}, skipped_steps=m["skipped"],
             eval_score=self.last_eval.get("score"), best_score=self.last_eval.get("best_score"),
-            best_step=self.last_eval.get("best_step"), memory=self._memory(),
+            kept_step=self.last_eval.get("kept_step"), memory=self._memory(),
         )
 
     def _export(self, path: str, weights: Optional[dict], step: int) -> None:
