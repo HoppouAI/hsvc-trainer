@@ -25,7 +25,7 @@ PRESETS = {
     "best": {"steps": 3000, "patience": 900},
 }
 # what the whole process takes on the card at the default batch size, measured, plus some air
-NEEDS_FREE_MB = 2900
+NEEDS_FREE_MB = {"bf16": 2900, "fp16": 3000, "fp32": 3500}
 LOG_EVERY = 20
 SAVE_EVERY_SEC = 120.0
 EVAL_FRAMES = 400
@@ -123,9 +123,10 @@ class Trainer:
         if s.memory_cap_mb:
             torch.cuda.set_per_process_memory_fraction(min(1.0, s.memory_cap_mb / self.card["total_mb"]))
         self.free_at_start = self.card["free_mb"]
-        if self.free_at_start < NEEDS_FREE_MB:
+        needs = NEEDS_FREE_MB[self.precision]
+        if self.free_at_start < needs:
             text = (f"Only {self.free_at_start / 1024:.1f} GB of the {self.card['name']} is free and training needs about "
-                    f"{NEEDS_FREE_MB / 1024:.1f} GB. Close games or other apps that use the graphics card.")
+                    f"{needs / 1024:.1f} GB. Close games or other apps that use the graphics card.")
             if not s.ignore_minimum:
                 raise TrainerError("gpu_busy", text)
             report.warn("gpu_busy", text)
