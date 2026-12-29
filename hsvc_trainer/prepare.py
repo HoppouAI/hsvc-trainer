@@ -284,6 +284,8 @@ def prepare(
                             )
                         pack.commit((n, b), stats)
                         in_file += seconds
+                    if in_file < 0.25:
+                        raise Unreadable("there is no sound in it")
                 except Unreadable as exc:
                     report.warn("unreadable_file", f"Skipped {os.path.basename(path)}: {exc}")
                 past += lengths[n]

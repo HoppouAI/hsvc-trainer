@@ -108,7 +108,7 @@ def test_pack_drops_what_a_crash_left_half_written(tmp_path):
 def test_batches_depend_only_on_the_step(tmp_path):
     fill(tmp_path / "p")
     pack = Pack(str(tmp_path / "p"))
-    make = lambda: Batches(pack, list(range(20)), 6, 80, 7, 0.5, 3.0)
+    make = lambda: Batches(pack, [200] * 20, 6, 80, 7, 0.5, 3.0)
     a, b = make(), make()
     a(0), a(1)
     (x, r1), (y, r2) = a(9), b(9)
@@ -117,12 +117,19 @@ def test_batches_depend_only_on_the_step(tmp_path):
 
 
 def test_holdout_is_spread_out_and_never_trained_on(tmp_path):
-    fill(tmp_path / "p", clips=60)
+    fill(tmp_path / "p", clips=40, frames=600)
     pack = Pack(str(tmp_path / "p"))
-    train, held = split_holdout(pack, 8.0)
-    assert not set(train) & set(held) and len(train) + len(held) == 60
-    assert held[0] < 15 and held[-1] > 45 and 3 <= len(held) <= 12
-    assert split_holdout(pack, 0.0) == (list(range(60)), [])
+    usable, held = split_holdout(pack, 8.0)
+    assert held[0][0] < 10 and held[-1][0] > 30 and len(held) >= 5
+    assert all(usable[i] < start and start + count <= 600 for i, start, count in held)
+    assert 0.06 < sum(h[2] for h in held) / 24000 < 0.10
+    assert split_holdout(pack, 0.0) == ([600] * 40, [])
+
+
+def test_little_audio_only_gives_up_a_small_part(tmp_path):
+    fill(tmp_path / "p", clips=9, frames=600)
+    usable, held = split_holdout(Pack(str(tmp_path / "p")), 8.0)
+    assert len(held) == 3 and sum(usable) > 0.85 * 5400
 
 
 def run_detector(curve, noise=0.0, clips=10, **kw):

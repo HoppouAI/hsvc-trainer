@@ -28,7 +28,6 @@ PRESETS = {
 NEEDS_FREE_MB = {"bf16": 2900, "fp16": 3000, "fp32": 3500}
 LOG_EVERY = 20
 SAVE_EVERY_SEC = 120.0
-EVAL_FRAMES = 400
 EMBEDDER = "spin-v2"
 
 
@@ -203,13 +202,13 @@ class Trainer:
         self.report.progress("setup", 0, 1)
         self.recipe = {**recipe(), **s.recipe}
         self.pack = Pack(self.folder)
-        train, self.held = split_holdout(self.pack, s.holdout_percent)
+        usable, self.held = split_holdout(self.pack, s.holdout_percent)
         if not self.held:
             self.report.warn(
                 "no_early_stop", "There is too little audio to hold some back, so the run cannot tell when to stop by itself."
             )
         r = self.recipe
-        self.batches = Batches(self.pack, train, s.batch_size, r["crop_frames"], s.seed, r["silence_aug_prob"], r["gain_aug_db"])
+        self.batches = Batches(self.pack, usable, s.batch_size, r["crop_frames"], s.seed, r["silence_aug_prob"], r["gain_aug_db"])
         # a tiny seeded index is part of every package, HSVC and runo.cpp both read it
         torch.manual_seed(s.seed)
         index = EmbeddedFeatureIndex.from_features(
@@ -225,20 +224,13 @@ class Trainer:
         torch.manual_seed(s.seed)
         self._resume()
         self._timed("setup", t0)
-        self.report.progress("setup", 1, 1, train_clips=len(train), held_out_clips=len(self.held),
-                             held_out_seconds=round(sum(self.pack.seconds(i) for i in self.held), 1), resumed_at_step=self.step)
+        self.report.progress("setup", 1, 1, train_seconds=sum(usable) / 100.0, held_out_clips=len(self.held),
+                             held_out_seconds=sum(h[2] for h in self.held) / 100.0, resumed_at_step=self.step)
 
     def _load_eval_clips(self) -> None:
-        items = []
-        for i in self.held:
-            n = self.pack.frames(i)
-            count = min(n, EVAL_FRAMES)
-            x = self.pack.crop(i, (n - count) // 2, count)
-            pad = EVAL_FRAMES - count
-            fill = (0.0, 0.0, 0.0, -100.0, -100.0)
-            row = [np.pad(a, ((0, pad),) + ((0, 0),) * (a.ndim - 1), constant_values=v) for a, v in zip(x[:5], fill)]
-            items.append([*row, np.pad(x[5], (0, pad * self.nets.config.hop_in))])
-        self.eval_clips = [tuple(torch.from_numpy(a).to(self.device).unsqueeze(0) for a in row) for row in items]
+        self.eval_clips = [
+            tuple(torch.from_numpy(a).to(self.device).unsqueeze(0) for a in self.pack.crop(*part)) for part in self.held
+        ]
 
     @torch.no_grad()
     def _evaluate(self) -> List[float]:
@@ -344,7 +336,7 @@ class Trainer:
                         raise TrainerError("out_of_memory", "The graphics card ran out of memory. Close other apps that use it.") from None
                     smaller = b.batch_size // 2
                     report.warn("out_of_memory", f"The card ran out of memory, going on with {smaller} clips at a time instead of {b.batch_size}.")
-                    self.batches = Batches(b.pack, b.clips, smaller, b.crop, b.seed, b.silence_prob, b.gain_db)
+                    self.batches = Batches(b.pack, b.usable, smaller, b.crop, b.seed, b.silence_prob, b.gain_db)
                     self._rebuild_step(self.precision)
                     total, count = None, 0
                     continue

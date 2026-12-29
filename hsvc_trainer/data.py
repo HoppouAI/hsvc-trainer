@@ -11,6 +11,10 @@ import torch
 
 from hsvc_trainer.prepare import CONTENT_DIM, FIELDS, HOP, SR
 
+# in frames of 10 ms
+HOLDOUT_FRAMES = 300
+HOLDOUT_GAP = 20
+
 
 class Pack:
     def __init__(self, folder: str):
@@ -73,30 +77,35 @@ class Pack:
         return self.data["content"][rows].astype(np.float32) * self.data["scale"][rows].astype(np.float32)[:, None]
 
 
-def split_holdout(pack: Pack, percent: float) -> Tuple[List[int], List[int]]:
-    """Picks clean clips spread over the whole recording to judge the voice on, they are never trained on."""
-    n = len(pack.clips)
-    total = sum(pack.seconds(i) for i in range(n))
-    target = min(90.0, max(12.0, total * percent / 100.0))
-    if percent <= 0.0 or n < 8 or target > 0.2 * total:
-        target = 0.12 * total
-    if percent <= 0.0 or n < 6:
-        return list(range(n)), []
-    ok = [i for i in range(n) if pack.seconds(i) >= 1.5 and pack.clips[i]["quality"] >= 0.6]
-    if len(ok) < 4:
-        return list(range(n)), []
-    count = max(3, min(len(ok) // 3, round(target / float(np.mean([pack.seconds(i) for i in ok])))))
-    held = sorted({ok[int((k + 0.5) * len(ok) / count)] for k in range(count)})
-    return [i for i in range(n) if i not in held], held
+def split_holdout(pack: Pack, percent: float) -> Tuple[List[int], List[Tuple[int, int, int]]]:
+    """Keeps the endings of clean clips all over the recording to judge the voice on, they are never trained on."""
+    usable = [pack.frames(i) for i in range(len(pack.clips))]
+    total = sum(usable)
+    if percent <= 0.0:
+        return usable, []
+    target = min(9000.0, max(total * percent / 100.0, min(1500.0, 0.12 * total)))
+    size = int(np.clip(target / 3.0, 120, HOLDOUT_FRAMES))
+    ok = [i for i, n in enumerate(usable) if n >= size + HOLDOUT_GAP + 120 and pack.clips[i]["quality"] >= 0.6]
+    count = min(len(ok), max(3, round(target / size)))
+    if count < 3:
+        return usable, []
+    held = []
+    for i in sorted({ok[int((k + 0.5) * len(ok) / count)] for k in range(count)}):
+        held.append((i, usable[i] - size, size))
+        usable[i] -= size + HOLDOUT_GAP
+    return usable, held
 
 
 class Batches:
-    def __init__(self, pack: Pack, clips: List[int], batch_size: int, crop_frames: int, seed: int,
+    """``usable`` says how many frames of each clip training may touch."""
+
+    def __init__(self, pack: Pack, usable: List[int], batch_size: int, crop_frames: int, seed: int,
                  silence_prob: float, gain_db: float):
-        self.pack, self.clips = pack, clips
+        self.pack, self.usable = pack, usable
         self.batch_size, self.crop = batch_size, crop_frames
         self.seed, self.silence_prob, self.gain_db = seed, silence_prob, gain_db
-        quality = np.maximum(0.35, [pack.clips[i]["quality"] for i in clips])
+        clips = pack.clips
+        quality = np.maximum(0.35, [c["quality"] for c in clips])
         self.weights = quality / quality.sum() if quality.min() < 0.85 else None
         self.steps_per_epoch = max(1, -(-len(clips) // batch_size))
         self._order: Tuple[int, Optional[np.ndarray]] = (-1, None)
@@ -104,12 +113,12 @@ class Batches:
     def _epoch_order(self, epoch: int) -> np.ndarray:
         if self._order[0] != epoch:
             rng = np.random.default_rng([self.seed, 1, epoch])
-            size = self.steps_per_epoch * self.batch_size
+            size, n = self.steps_per_epoch * self.batch_size, len(self.usable)
             if self.weights is not None:
-                order = rng.choice(len(self.clips), size=size, p=self.weights)
+                order = rng.choice(n, size=size, p=self.weights)
             else:
                 # every batch stays full, so the recorded step never has to be recorded again
-                order = np.concatenate([rng.permutation(len(self.clips)) for _ in range(-(-size // len(self.clips)))])[:size]
+                order = np.concatenate([rng.permutation(n) for _ in range(-(-size // n))])[:size]
             self._order = (epoch, order)
         return self._order[1]
 
@@ -117,13 +126,13 @@ class Batches:
         epoch, k = divmod(step, self.steps_per_epoch)
         picks = self._epoch_order(epoch)[k * self.batch_size : (k + 1) * self.batch_size]
         rng = np.random.default_rng([self.seed, 2, step])
-        items = [self._item(self.clips[i], rng) for i in picks]
+        items = [self._item(int(i), rng) for i in picks]
         batch = [torch.from_numpy(np.stack(x)) for x in zip(*items)]
         batch[5] = batch[5].unsqueeze(1)
         return [*batch, torch.zeros(len(picks), dtype=torch.long)], rng
 
     def _item(self, clip: int, rng: np.random.Generator):
-        C, n = self.crop, self.pack.frames(clip)
+        C, n = self.crop, self.usable[clip]
         if n >= C:
             x = self.pack.crop(clip, int(rng.integers(0, n - C + 1)), C)
         else:
