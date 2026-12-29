@@ -10,6 +10,8 @@ A standalone trainer for [HSVC](https://github.com/IAHispano/HSVC) voices. You g
 
 It only trains voices. It has no user interface, and it does not convert audio.
 
+If you would rather click buttons, [Runo](https://github.com/HoppouAI/Runo) can train voices with this. In newer versions it is an optional install in the settings, under Voice conversion. The `.gguf` voices run in [runo.cpp](https://github.com/HoppouAI/runo.cpp).
+
 ## Before you use it
 
 **Voices made with this are for non-commercial use.** The code is MIT, but the models it starts from are not that simple: part of the audio behind the HSVC base model has non-commercial terms, and the HSPE pitch model may only be used for research and non-commercial evaluation. They are downloaded from their original pages the first time you train, and their terms apply to what you make.
@@ -21,7 +23,7 @@ Only train on a voice when the person it belongs to agreed to it.
 You need an NVIDIA card with a current driver and [uv](https://docs.astral.sh/uv/). It runs on Windows and Linux.
 
 ```
-git clone <this repo>
+git clone https://github.com/HoppouAI/hsvc-trainer
 cd hsvc-trainer
 uv sync --extra cu130
 ```
@@ -138,7 +140,7 @@ This is a measurement, not a pair of ears. See the benchmarks for how it did on 
 
 ## Benchmarks
 
-All on the same recording, 7 minutes 53 seconds of one voice, with 6 clips per step.
+All on the same recording, 7 minutes 53 seconds of one voice, with 6 clips per step. That is a single voice, so yours may behave differently.
 
 | Card | Precision | Time per step | Card memory while training |
 |---|---|---|---|
@@ -175,7 +177,14 @@ Set `HSVC_TEST_AUDIO` to a folder of recordings and `HSVC_TRAINER_MODELS` to the
 
 ## Credits
 
-- [HSVC](https://github.com/IAHispano/HSVC) by Pascal Aznar and AI Hispano, MIT. The model, losses, discriminator, audio preparation and training recipe in `hsvc_trainer/core` come from there. If you use this in research, cite their paper.
-- [HSPE](https://huggingface.co/IAHispano/HSPE), the pitch model, and SpIn v2, the content model, are downloaded from AI Hispano's pages.
+| What | By | License | Used for |
+|---|---|---|---|
+| [HSVC](https://github.com/IAHispano/HSVC) | Pascal Aznar, AI Hispano | MIT | The model, losses, discriminator, audio preparation and training recipe in `hsvc_trainer/core` |
+| [HSVC base model](https://huggingface.co/IAHispano/HSVC-Base-48k_v5_21M) | AI Hispano | Marked MIT, trained partly on non-commercial recordings | What every voice starts from, downloaded |
+| [HSPE](https://huggingface.co/IAHispano/HSPE) | AI Hispano | MIT code, weights for research and non-commercial evaluation | Finds the pitch, downloaded |
+| [SpIn v2](https://huggingface.co/dr87/spinv2_rvc) | dr87, after [SPIN](https://github.com/vectominist/spin) by its authors | MIT | Finds what is being said, downloaded from AI Hispano's Applio page |
+| [runo.cpp](https://github.com/HoppouAI/runo.cpp) | HoppouAI | AGPL-3.0, this part is released here under MIT | Writing the `.gguf` file |
 
-The code here is under the [MIT license](LICENSE).
+If you use this in research, cite the HSVC paper.
+
+The code here is under the [MIT license](LICENSE). No model weights are included.
