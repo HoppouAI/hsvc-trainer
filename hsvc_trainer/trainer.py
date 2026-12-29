@@ -21,9 +21,9 @@ from hsvc_trainer.voice_file import StartVoice
 import torch  # noqa: E402
 
 PRESETS = {
-    "quick": {"steps": 500, "patience": 300},
-    "balanced": {"steps": 1500, "patience": 600},
-    "best": {"steps": 3000, "patience": 900},
+    "quick": {"steps": 1500, "patience": 600},
+    "balanced": {"steps": 3000, "patience": 1200},
+    "best": {"steps": 6000, "patience": 2400},
 }
 # what the whole process takes on the card at the default batch size, measured, plus some air
 NEEDS_FREE_MB = {"bf16": 2900, "fp16": 3000, "fp32": 3500}

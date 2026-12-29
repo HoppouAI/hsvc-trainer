@@ -53,9 +53,11 @@ When you convert with the voice in HSVC, turn artifact reduction off (`--no-redu
 
 | Preset | Most steps | Stops after this many steps without improvement |
 |---|---|---|
-| `quick` | 500 | 300 |
-| `balanced` (default) | 1500 | 600 |
-| `best` | 3000 | 900 |
+| `quick` | 1500 | 600 |
+| `balanced` (default) | 3000 | 1200 |
+| `best` | 6000 | 2400 |
+
+A run also stops earlier when the score clearly keeps getting worse.
 
 Choose one with `--preset`. Everything behind them can be changed too, `hsvc-trainer train --help` lists it all.
 
@@ -118,7 +120,7 @@ The stages are `download` (counted in bytes), `prepare` (seconds of audio), `set
 And the last line:
 
 ```json
-{"event": "result", "status": "stopped_early", "reason": "no_longer_improving", "voice_pth": "...", "voice_gguf": "...", "voice_step": 1100, "steps_done": 1200, "steps_planned": 1500, "score": 0.572, "seconds": 150.2, "can_resume": false, "convert_with": {"reduce_artifacts": false, "pitch": 0}}
+{"event": "result", "status": "stopped_early", "reason": "no_longer_improving", "voice_pth": "...", "voice_gguf": "...", "voice_step": 1100, "steps_done": 1900, "steps_planned": 3000, "score": 0.572, "seconds": 237.8, "can_resume": false, "convert_with": {"reduce_artifacts": false, "pitch": 0}}
 ```
 
 `status` is `finished`, `stopped_early` (the trainer decided) or `stopped` (someone asked). `reason` for an early stop is `no_longer_improving` or `overtraining`. The voice files are `null` when a run was stopped before training began, or when `--from-voice` did not lead to a better voice.
@@ -151,7 +153,7 @@ This is a measurement, not a pair of ears. See the benchmarks for how it did on 
 
 ## Benchmarks
 
-All on the same recording, 7 minutes 53 seconds of one voice, with 6 clips per step. That is a single voice, so yours may behave differently. They were measured with version 0.1.0, which found the pitch with HSPE instead of RMVPE.
+All on the same recording, 7 minutes 53 seconds of one voice, with 6 clips per step. That is a single voice, so yours may behave differently. They were measured with version 0.1.0, which found the pitch with HSPE instead of RMVPE. Its presets were also shorter: 500, 1500 and 3000 steps, stopping after 300, 600 and 900 steps without improvement.
 
 | Card | Precision | Time per step | Card memory while training |
 |---|---|---|---|
