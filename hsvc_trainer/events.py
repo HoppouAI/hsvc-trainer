@@ -20,6 +20,7 @@ EXIT_CODES = {
     "out_of_memory": 14,
     "no_audio": 20,
     "audio_too_short": 21,
+    "bad_voice": 22,
     "download_failed": 30,
     "disk_full": 31,
     "work_folder_busy": 32,

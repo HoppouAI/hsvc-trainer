@@ -36,6 +36,8 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--stop-file", help="training stops cleanly once this file exists (default: STOP in the work folder)")
     t.add_argument("--stdin-control", action="store_true", help="also stop when a line saying stop arrives on stdin")
     t.add_argument("--fresh", action="store_true", help="ignore saved progress and start over")
+    t.add_argument("--from-voice", default="", metavar="FILE", help="go on from a finished .pth or .gguf voice instead of the base model")
+    t.add_argument("--from-speaker", type=int, default=0, help="which singer of that voice, counted from 0")
     t.add_argument("--no-gguf", action="store_true", help="only write the .pth voice")
     a = t.add_argument_group("advanced")
     a.add_argument("--gpu", type=int, help="card number as nvidia-smi shows it (default: the one with most free memory)")
@@ -104,7 +106,8 @@ def _train(args, report: Reporter) -> None:
             eval_every=max(1, args.eval_every), patience=args.patience, early_stop=not args.no_early_stop,
             precision=args.precision, gpu=args.gpu, ignore_minimum=args.ignore_min_memory, memory_cap_mb=args.memory_cap_mb,
             snapshot_every=args.snapshot_every, gguf=not args.no_gguf, fresh=args.fresh, workers=args.workers,
-            recipe=_overrides(args.set),
+            recipe=_overrides(args.set), from_voice=os.path.abspath(args.from_voice) if args.from_voice else "",
+            from_speaker=args.from_speaker,
         )
         report.emit("result", **Trainer(settings, report, control).run())
     finally:

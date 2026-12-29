@@ -16,6 +16,7 @@ from hsvc_trainer.control import StopControl, StopRequested
 from hsvc_trainer.events import Reporter, TrainerError
 from hsvc_trainer.hardware import MB, pick_card, precisions
 from hsvc_trainer.hub import ASSETS, ModelStore
+from hsvc_trainer.voice_file import StartVoice
 
 import torch  # noqa: E402
 
@@ -57,6 +58,8 @@ class Settings:
     workers: int = 0
     use_graph: bool = True
     recipe: dict = field(default_factory=dict)
+    from_voice: str = ""
+    from_speaker: int = 0
 
     def __post_init__(self):
         if self.preset not in PRESETS:
@@ -110,9 +113,13 @@ class Trainer:
         self.step = 0
         self.best = None
         self.last_eval: dict = {}
+        self.voice = None
+        self.start_score = None
 
     def run(self) -> dict:
         s, report = self.s, self.report
+        if s.from_voice:
+            self.voice = StartVoice(s.from_voice, s.from_speaker)
         self.card = pick_card(s.gpu, s.ignore_minimum)
         self.device = f"cuda:{self.card['index']}"
         torch.cuda.set_device(self.card["index"])
@@ -135,6 +142,7 @@ class Trainer:
         report.emit(
             "start", name=s.name, preset=s.preset, steps=s.steps, batch_size=s.batch_size, precision=self.precision,
             card=self.card, work_folder=self.work, stop_file=self.control.stop_file, pid=os.getpid(),
+            from_voice=self.voice is not None,
         )
         status, reason = "stopped", ""
         try:
@@ -216,7 +224,7 @@ class Trainer:
         )
         self.index = index.to_dict()
         del index
-        self.nets = Networks(self.paths["base"], self.paths["disc"], self.device, r, self.pack.f0_range(), s.lr_scale)
+        self.nets = Networks(self.paths["base"], self.paths["disc"], self.device, r, self.pack.f0_range(), s.lr_scale, self.voice)
         self.stepper = self.nets.make_step(self.precision, s.use_graph, self.report.note)
         self.detector = OvertrainingDetector(s.patience, s.min_steps)
         if self.held:
@@ -263,6 +271,8 @@ class Trainer:
 
     def _resume_key(self) -> str:
         kept = {k: v for k, v in asdict(self.s).items() if k in RESUME_KEYS}
+        if self.voice:
+            kept["from_voice"] = [self.voice.hash, self.voice.speaker]
         return json.dumps({**kept, "data": self.dataset["key"]}, sort_keys=True)
 
     def _save(self) -> None:
@@ -321,8 +331,13 @@ class Trainer:
         outcome = ("finished", "all_steps_done")
         ended = False
         if self.held and self.step == 0:
-            # only for the curve, the untrained voice would drag the smoothed score up
-            report.emit("eval", step=0, raw_score=float(np.mean(self._evaluate())), verdict="start")
+            # without a finished voice this is only for the curve, the untrained one would drag the smoothed score up
+            scores = self._evaluate()
+            if self.voice:
+                self.detector.start_from(scores)
+            report.emit("eval", step=0, raw_score=float(np.mean(scores)), verdict="start")
+        if self.detector.start:
+            self.start_score = float(np.mean(self.detector.start))
         try:
             while self.step < s.steps:
                 self.control.check()
@@ -400,7 +415,8 @@ class Trainer:
         if weights is not None:
             model.load_state_dict(weights)
         meta = {
-            "model_name": self.s.name, "epoch": -(-step // self.batches.steps_per_epoch), "step": step,
+            "model_name": self.s.name, "epoch": -(-step // self.batches.steps_per_epoch) + (self.voice.epoch if self.voice else 0),
+            "step": step + (self.voice.step if self.voice else 0),
             "creation_date": time.strftime("%Y-%m-%dT%H:%M:%S"), "dataset_length": _format_duration(self.dataset["seconds"]),
             "embedder_model": EMBEDDER, "author": "HSVC",
         }
@@ -410,7 +426,10 @@ class Trainer:
     def _finish(self, status: str, reason: str) -> dict:
         s, result = self.s, {"status": status, "reason": reason, "voice_pth": None, "voice_gguf": None}
         t0 = time.perf_counter()
-        if self.step > 0:
+        improved = None
+        if self.voice and (self.start_score is not None or self.step == 0):
+            improved = self.best is not None
+        if self.step > 0 and improved is not False:
             self.report.progress("finish", 0, 1)
             step = self.best["step"] if self.best else self.step
             weights = self.best["weights"] if self.best else None
@@ -431,7 +450,8 @@ class Trainer:
         self._timed("finish", t0)
         steps = getattr(self, "train_steps", 0)
         result.update(
-            steps_done=self.step, steps_planned=s.steps, score=self.last_eval.get("best_score"), card=self.card["name"],
+            steps_done=self.step, steps_planned=s.steps, improved=improved, start_score=self.start_score,
+            score=self.start_score if improved is False else self.last_eval.get("best_score"), card=self.card["name"],
             precision=self.precision, seconds=round(time.perf_counter() - self.started, 1), stage_seconds=self.times,
             ms_per_step=round(1000.0 * self.times["train"] / steps, 1) if steps else None,
             peak_memory_mb={"prepare": getattr(self, "prepare_peak", 0), "train": getattr(self, "train_peak", 0),

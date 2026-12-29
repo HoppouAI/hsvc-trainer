@@ -69,6 +69,14 @@ A stopped run still writes the best voice so far. Any of these stops it cleanly:
 
 Run the same command again to go on. Add `--fresh` to start over instead. Progress is saved every two minutes, so a crash costs two minutes at most.
 
+### Training a finished voice further
+
+```
+uv run --no-sync hsvc-trainer train path/to/recordings --name "My voice" --work path/to/new/work --from-voice "My voice.gguf"
+```
+
+This goes on from a `.pth` or `.gguf` voice instead of the base model, with the same recordings or new ones. For a file with several singers, `--from-speaker` picks one, counted from 0. The old voice is the one to beat: it is scored first, and a new voice is only written when it is clearly better on the held back audio. If it never is, `improved` in the last line is `false` and there are no voice files, so keep the old one. With too little audio to hold some back, nothing can be compared: the new voice is written and `improved` is `null`.
+
 ### Smaller cards
 
 Cards under 6 GB are turned away unless you add `--ignore-min-memory`. If memory runs out during training, the trainer lowers the batch size and goes on.
@@ -91,7 +99,7 @@ Every line has `event` and `time` (Unix seconds). Numbers that are unknown are `
 | Event | What it holds |
 |---|---|
 | `check` | `ok`, `problems` (each with `code` and `message`), `cards` (each with `index`, `name`, `total_mb`, `free_mb`, `precisions`, `precision`, `supported_by_this_install`, `meets_minimum`), `recommended_card`, `downloads`, `download_bytes`, `free_disk_mb` |
-| `start` | `name`, `preset`, `steps`, `batch_size`, `precision`, `card`, `work_folder`, `stop_file`, `pid` |
+| `start` | `name`, `preset`, `steps`, `batch_size`, `precision`, `card`, `work_folder`, `stop_file`, `pid`, `from_voice` |
 | `progress` | `stage`, `step`, `total`, `percent` of that stage, and usually `seconds_left` |
 | `dataset` | `seconds` of usable voice, `clips`, `median_snr_db`, `clipped_seconds`, `dull_percent`, `dropped_clips` |
 | `eval` | `step`, `raw_score`, `score` (smoothed, lower is better), `best_score`, `kept_step`, `verdict` (`start`, `improving`, `flat` or `worse`), `steps_without_gain` |
@@ -113,7 +121,9 @@ And the last line:
 {"event": "result", "status": "stopped_early", "reason": "no_longer_improving", "voice_pth": "...", "voice_gguf": "...", "voice_step": 1100, "steps_done": 1200, "steps_planned": 1500, "score": 0.572, "seconds": 150.2, "can_resume": false, "convert_with": {"reduce_artifacts": false, "pitch": 0}}
 ```
 
-`status` is `finished`, `stopped_early` (the trainer decided) or `stopped` (someone asked). `reason` for an early stop is `no_longer_improving` or `overtraining`. The voice files are `null` when a run was stopped before training began.
+`status` is `finished`, `stopped_early` (the trainer decided) or `stopped` (someone asked). `reason` for an early stop is `no_longer_improving` or `overtraining`. The voice files are `null` when a run was stopped before training began, or when `--from-voice` did not lead to a better voice.
+
+`improved` and `start_score` belong to `--from-voice` and are `null` in other runs. `start_score` is the old voice on the held back audio, compare it with `score`.
 
 | Error code | Exit code | Meaning |
 |---|---|---|
@@ -124,6 +134,7 @@ And the last line:
 | `gpu_not_supported` | 13 | This install does not cover the card, use the other CUDA option |
 | `out_of_memory` | 14 | Memory ran out even with small batches |
 | `no_audio`, `audio_too_short` | 20, 21 | No usable voice, or less than 20 seconds of it |
+| `bad_voice` | 22 | The file for `--from-voice` is missing, damaged or not a voice this trainer can use |
 | `download_failed` | 30 | A base model could not be downloaded |
 | `disk_full` | 31 | No disk space left |
 | `work_folder_busy` | 32 | Another run uses this work folder |

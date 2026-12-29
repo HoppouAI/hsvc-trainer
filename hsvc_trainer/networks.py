@@ -17,6 +17,7 @@ from hsvc_trainer.core.model import HSVCGenerator
 from hsvc_trainer.step import TrainStep
 
 DECODER = ("dec_1d_blocks.", "latent_to_2d.", "src_to_2d.", "spec_2d_blocks.", "head_1d.", "head_2d.")
+FURTHER_LR, FURTHER_WARMUP = 0.5, 100
 AUGMENT = {
     "_ft_f0_jitter_prob": "finetune_prosody_f0_jitter_prob",
     "_ft_f0_jitter_semitones": "finetune_prosody_f0_jitter_semitones",
@@ -35,14 +36,16 @@ def recipe() -> dict:
 
 
 class Networks:
-    def __init__(self, base: str, disc: str, device: str, train: dict, f0_range, lr_scale: float = 1.0):
-        self.device, self.train = device, train
+    def __init__(self, base: str, disc: str, device: str, train: dict, f0_range, lr_scale: float = 1.0, voice=None):
+        self.device, self.train, self.further = device, train, voice is not None
         self.net_g, speakers = HSVCGenerator.from_package(base, device=device)
         self.net_g.train()
         bank, known = self.net_g.timbre_bank, max(1, len(speakers))
         with torch.no_grad():
             for table in (bank.global_emb, bank.proto_values):
                 table.weight[0] = table.weight[:known].mean(dim=0)
+        if voice is not None:
+            self.net_g.load_state_dict(voice.fit(self.net_g.state_dict(), self.net_g.config))
         # the content bottleneck is what keeps words apart from the voice, it stays as it is
         self.net_g.content_norm.requires_grad_(False)
         self.net_g.content_down.requires_grad_(False)
@@ -61,14 +64,16 @@ class Networks:
             {"params": [p for n, p in named if not n.startswith(("timbre_bank.", *DECODER))], "lr": train["finetune_backbone_lr"]},
             {"params": [p for n, p in named if n.startswith(DECODER)], "lr": train["finetune_decoder_lr"]},
         ]
+        # a finished voice only needs small changes, the discriminator starts over and keeps its full rate
+        scale_g = lr_scale * (FURTHER_LR if self.further else 1.0)
         for g in groups:
-            g["lr"] *= lr_scale
+            g["lr"] *= scale_g
         common = dict(betas=tuple(train["betas"]), weight_decay=train["weight_decay"], fused=device.startswith("cuda"))
         self.optim_g = torch.optim.AdamW(groups, **common)
         self.optim_d = torch.optim.AdamW(self.net_d.parameters(), lr=train["finetune_disc_lr"] * lr_scale, **common)
         self.lrs_g = [g["lr"] for g in groups]
         self.lr_d = train["finetune_disc_lr"] * lr_scale
-        self.floor_g, self.floor_d = train["finetune_backbone_lr"] * 0.1 * lr_scale, 5e-6 * lr_scale
+        self.floor_g, self.floor_d = train["finetune_backbone_lr"] * 0.1 * scale_g, 5e-6 * lr_scale
 
         sr, hop = self.config.sample_rate, self.config.hop_in
         self.criterion = HSVCLoss(sr=sr, hop_in=hop).to(device)
@@ -78,8 +83,9 @@ class Networks:
 
     def set_lr(self, step: int, total: int) -> None:
         part = 0.5 * (1.0 + math.cos(math.pi * min(step, total) / max(1, total)))
+        warm = min(1.0, (step + 1) / FURTHER_WARMUP) if self.further else 1.0
         for g, lr in zip(self.optim_g.param_groups, self.lrs_g):
-            g["lr"] = self.floor_g + (lr - self.floor_g) * part
+            g["lr"] = (self.floor_g + (lr - self.floor_g) * part) * warm
         self.optim_d.param_groups[0]["lr"] = self.floor_d + (self.lr_d - self.floor_d) * part
 
     def make_step(self, precision: str, use_graph: bool, note) -> TrainStep:
@@ -96,7 +102,9 @@ class Networks:
 
     def step_values(self, step: int, rng: np.random.Generator) -> dict:
         t = self.train
-        decay = min(float(t["finetune_ema_decay"]), (1.0 + step) / (10.0 + step))
+        decay = float(t["finetune_ema_decay"])
+        if not self.further:
+            decay = min(decay, (1.0 + step) / (10.0 + step))
         spare = (t["crop_frames"] - t["disc_frames"]) * self.config.hop_in
         return {
             "adv_weight": float(t["finetune_adv_weight"]) * min(1.0, step / 200.0),

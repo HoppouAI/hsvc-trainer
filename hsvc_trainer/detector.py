@@ -22,6 +22,20 @@ class OvertrainingDetector:
         self.best_score = float("inf")
         self.best_step = -1
         self.kept_step = -1
+        self.start: Optional[List[float]] = None
+
+    def start_from(self, scores: Sequence[float]) -> float:
+        """Makes a finished voice the one to beat, nothing is kept until it is clearly better."""
+        self.start = [float(s) for s in scores]
+        self.reference, self.gain_step = list(self.start), 0
+        self.best_score, self.best_step, self.kept_step = float(np.mean(self.start)), 0, 0
+        return self.best_score
+
+    def _beats_start(self, now: np.ndarray, raw: float) -> bool:
+        gain, level = np.asarray(self.start) - now, float(np.mean(self.start))
+        noise = float(gain.std(ddof=1) / np.sqrt(len(gain))) if len(gain) > 1 else 0.0
+        # the smoothed score can still look good after the newest check got worse
+        return float(gain.mean()) > max(self.min_gain * level, noise) and raw < level
 
     def add(self, step: int, scores: Sequence[float]) -> dict:
         self.recent = [*self.recent, [float(s) for s in scores]][-self.smooth :]
@@ -31,6 +45,8 @@ class OvertrainingDetector:
             self.best_score, self.best_step = score, int(step)
         # scores this close sound the same, and the later one had more time to learn the voice
         keep = score <= self.best_score * (1.0 + self.min_gain)
+        if self.start is not None:
+            keep = keep and self._beats_start(now, float(np.mean(scores)))
         if keep:
             self.kept_step = int(step)
         verdict, stop = "improving", ""
@@ -66,3 +82,4 @@ class OvertrainingDetector:
     def load_state_dict(self, state: dict) -> None:
         for k in ("recent", "reference", "gain_step", "rises", "best_score", "best_step", "kept_step"):
             setattr(self, k, state[k])
+        self.start = state.get("start")
