@@ -12,6 +12,7 @@ import soundfile as sf
 AUDIO_EXTS = (".wav", ".flac", ".ogg", ".mp3", ".m4a", ".opus", ".aac", ".aif", ".aiff", ".wma", ".webm", ".mp4", ".mka")
 BLOCK_SEC = 600.0
 CUT_SEARCH_SEC = 20.0
+AV_RATE = 48000
 
 
 def find_audio(inputs: Sequence[str]) -> List[str]:
@@ -67,17 +68,20 @@ def _chunks_av(box) -> Iterator[np.ndarray]:
     import av
 
     stream = box.streams.audio[0]
-    to_float = av.AudioResampler(format="flt", layout=stream.layout, rate=stream.rate)
-    channels = stream.channels
+    layout = stream.codec_context.layout
+    # some aac files play at twice the rate their header says, a fixed rate avoids the guess
+    to_float = av.AudioResampler(format="flt", layout=layout, rate=AV_RATE)
+    channels = layout.nb_channels
     held, count = [], 0
     for frame in box.decode(stream):
         for out in to_float.resample(frame):
             x = out.to_ndarray().reshape(-1, channels)
             held.append(x)
             count += len(x)
-        if count >= stream.rate * 30:
+        if count >= AV_RATE * 30:
             yield _mono(np.concatenate(held))
             held, count = [], 0
+    held += [out.to_ndarray().reshape(-1, channels) for out in to_float.resample(None)]
     if held:
         yield _mono(np.concatenate(held))
 
@@ -121,9 +125,8 @@ def read_blocks(path: str) -> Iterator[Tuple[np.ndarray, int]]:
     with av.open(path) as box:
         if not box.streams.audio:
             raise ValueError("there is no audio in this file")
-        rate = box.streams.audio[0].rate
-        for block in _group(_chunks_av(box), rate):
-            yield np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0), rate
+        for block in _group(_chunks_av(box), AV_RATE):
+            yield np.nan_to_num(block, nan=0.0, posinf=0.0, neginf=0.0), AV_RATE
 
 
 def clipping_per_minute(x: np.ndarray, sr: int) -> float:
