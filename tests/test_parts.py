@@ -132,6 +132,21 @@ def test_little_audio_only_gives_up_a_small_part(tmp_path):
     assert len(held) == 3 and sum(usable) > 0.85 * 5400
 
 
+@pytest.mark.skipif(not os.environ.get("HSVC_TRAINER_MODELS"), reason="set HSVC_TRAINER_MODELS")
+def test_pitch_is_right_and_silence_has_none():
+    from hsvc_trainer.core.rmvpe import RMVPE
+    from hsvc_trainer.hub import ModelStore
+
+    model = RMVPE.load(str(ModelStore(os.environ["HSVC_TRAINER_MODELS"]).path("pitch")))
+    voice = sum(tone(2, 16000, 180.0 * k) / k for k in range(1, 20))
+    f0, conf = model.infer_100hz(np.concatenate([voice, np.zeros(32000, np.float32)]), 400)
+    assert len(f0) == len(conf) == 400
+    assert abs(np.median(f0[20:180]) - 180.0) < 2.0 and conf[20:180].min() > 0.3
+    assert (f0[230:] == 0).all() and conf[230:].max() < 0.1
+    # the shortest clip that is kept, and one frame more than the audio has
+    assert len(model.infer_100hz(voice[: 20 * 160], 22)[0]) == 22
+
+
 def run_detector(curve, noise=0.0, clips=10, **kw):
     rng = np.random.default_rng(3)
     d = OvertrainingDetector(**{"patience_steps": 600, "min_steps": 300, **kw})

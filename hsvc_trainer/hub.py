@@ -13,7 +13,6 @@ import urllib.request
 from hsvc_trainer.events import TrainerError
 
 HSVC_REPO = "https://huggingface.co/IAHispano/HSVC-Base-48k_v5_21M/resolve/main"
-HSPE_REPO = "https://huggingface.co/IAHispano/HSPE/resolve/main/v1.1.0"
 APPLIO_REPO = "https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
 
 
@@ -35,8 +34,8 @@ ASSETS = {
               "c463d0f088550739a5851e3f36e841d3004d5f1d2e17d99daa5f0a7fc17c58ce"),
         Asset("embedder", "embedders/spin-v2/pytorch_model.bin", f"{APPLIO_REPO}/embedders/spin-v2/pytorch_model.bin", 378356791,
               "9a9ac0be326057b17607a988be497793817f8274e987cf691a1b61192510f823"),
-        Asset("pitch", "predictors/hspe_offline_v1.1.0.onnx", f"{HSPE_REPO}/hspe_offline.onnx", 4492227,
-              "82f69f75b8fdaf7ed298efa20b332691d192c2006d76855d542a14fc379bf644"),
+        Asset("pitch", "predictors/rmvpe.pt", f"{APPLIO_REPO}/predictors/rmvpe.pt", 181184272,
+              "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193"),
     )
 }
 

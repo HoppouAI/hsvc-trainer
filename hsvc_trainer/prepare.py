@@ -16,7 +16,7 @@ import torch
 
 from hsvc_trainer.audio_files import clipping_per_minute, duration, read_blocks
 from hsvc_trainer.core.audio import compute_energy_100hz_torch
-from hsvc_trainer.core.hspe import HSPEPredictor
+from hsvc_trainer.core.rmvpe import RMVPE
 from hsvc_trainer.core.slicing import (
     audit_clip_acoustics,
     calibrate_audio_active_rms,
@@ -28,7 +28,7 @@ from hsvc_trainer.events import Reporter, TrainerError
 
 SR, HOP = 48000, 480
 CONTENT_DIM = 768
-PACK_VERSION = 1
+PACK_VERSION = 2
 MIN_TOTAL_SEC = 20.0
 
 # name: (dtype, row width, what counts its rows)
@@ -219,8 +219,7 @@ def prepare(
     total = max(1.0, sum(lengths))
     pack = PackWriter(folder, key)
     workers = workers or max(1, min(6, (os.cpu_count() or 4) // 3))
-    pitch = HSPEPredictor(pitch_path, device="cpu", threads=1)
-    encoder = None
+    encoder = pitch = None
 
     def analyze(clip: np.ndarray, rate: int):
         frames = len(clip) // HOP
@@ -232,10 +231,9 @@ def prepare(
         if broken:
             return broken
         wav_16k = soxr.resample(clip, SR, 16000, quality="HQ").astype(np.float32)
-        f0, vuv = pitch.infer_100hz(wav_16k, frames)
         energy, hf = compute_energy_100hz_torch(torch.from_numpy(clip), sr=SR, n_frames=frames)
-        arrays = {"audio": clip, "f0": f0, "vuv": vuv, "energy": energy[0].numpy(), "hf_energy": hf[0].numpy()}
-        info = {"seconds": frames / 100.0, "snr": qa["snr_db"], "bandwidth": qa["effective_bw_hz"], "quality": quality}
+        arrays = {"audio": clip, "energy": energy[0].numpy(), "hf_energy": hf[0].numpy()}
+        info = {"frames": frames, "seconds": frames / 100.0, "snr": qa["snr_db"], "bandwidth": qa["effective_bw_hz"], "quality": quality}
         return arrays, wav_16k, info
 
     past = 0.0
@@ -274,7 +272,9 @@ def prepare(
                             arrays, wav_16k, info = got
                             if encoder is None:
                                 encoder = ContentEncoder.load(embedder_path).to(device)
+                                pitch = RMVPE.load(pitch_path).to(device)
                             arrays["content"], arrays["scale"] = quantize_content(encoder.extract(wav_16k, half))
+                            arrays["f0"], arrays["vuv"] = pitch.infer_100hz(wav_16k, info.pop("frames"))
                             pack.add({"file": n, "quality": info["quality"]}, arrays)
                             stats["clips"].append(info)
                             at = past + in_file + seconds * (i + 1) / len(jobs)
