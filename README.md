@@ -136,7 +136,34 @@ About 8% of the audio, in short pieces from all over the recordings, is kept out
 
 This is a measurement, not a pair of ears. See the benchmarks for how it did on a real voice.
 
-<!-- benchmarks -->
+## Benchmarks
+
+All on the same recording, 7 minutes 53 seconds of one voice, with 6 clips per step.
+
+| Card | Precision | Time per step | Card memory while training |
+|---|---|---|---|
+| RTX 3080, HSVC 5.2.1 | bf16 | 505 ms | not measured |
+| RTX 3080, HSVC 5.2.1 with our earlier speedups | bf16 | 97 to 104 ms | 4.9 GB |
+| RTX 3080 | bf16 | 107 to 129 ms | 2.8 GB |
+| Tesla V100 | fp16 | 149 to 163 ms | 2.9 GB |
+| Tesla V100 | fp32 | 208 to 221 ms | 3.4 GB |
+| Tesla V100 | bf16 (emulated) | 863 ms | 2.4 GB |
+
+The higher times are whole runs with the checks and saving included. Preparing the audio takes 0.8 GB, HSVC 5.2.1 went up to about 10 GB there. The V100 has no bf16 hardware, so the trainer picks fp16 for it.
+
+| Preset on the RTX 3080 | Steps done | Whole run |
+|---|---|---|
+| `quick` | 500 | 1:31 |
+| `balanced` | 1450, stopped early | 3:23 |
+| `best` | 1650, stopped early | 3:26 |
+
+These ran with PyTorch limited to 3 GB. That is how the 6 GB claim was tested, not on a real 6 GB card. They were also timed before a small change to which audio is held back, which moves the stopping point a little.
+
+**Quality.** Two test clips were converted with voices from this trainer and from HSVC 5.2.1 with our earlier speedups. A speaker recognition model rated how close they are to the real voice. At every step count from 375 to 3000 the two were within 0.015 of each other. fp16 and fp32 on the V100 were within 0.005.
+
+**Stopping.** On the full recording the held back score was lowest around step 850 and then slowly got worse. The trainer keeps step 1200 there. With three different seeds, `balanced` stopped after 1100, 1250 and 1300 steps. On only 90 seconds of audio the score got worse from step 200, and the same rules applied to that run would stop at step 750 and keep step 350.
+
+The speaker recognition rating did not drop in those later steps, not even on the 90 seconds. So the detector mostly saves time, and nobody has confirmed by ear that it picks the better voice. It was tuned on this one voice.
 
 ## Tests
 
