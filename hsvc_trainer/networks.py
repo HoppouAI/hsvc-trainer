@@ -82,7 +82,7 @@ class Networks:
             g["lr"] = self.floor_g + (lr - self.floor_g) * part
         self.optim_d.param_groups[0]["lr"] = self.floor_d + (self.lr_d - self.floor_d) * part
 
-    def make_step(self, precision: str, splits: int, use_graph: bool, note) -> TrainStep:
+    def make_step(self, precision: str, use_graph: bool, note) -> TrainStep:
         t = self.train
         return TrainStep(
             self.net_g, self.ema_g, self.net_d, self.optim_g, self.optim_d, self.criterion, self.env_loss, self.valley_loss,
@@ -91,7 +91,7 @@ class Networks:
                 "delta": t["delta_weight"], "env": t["subband_env_weight"], "valley": t["harmonic_peak_valley_weight"],
             },
             disc_samples=t["disc_frames"] * self.config.hop_in, content_aug=t["finetune_content_aug_prob"] > 0.0,
-            precision=precision, device=self.device, splits=splits, use_graph=use_graph, note=note,
+            precision=precision, device=self.device, use_graph=use_graph, note=note,
         )
 
     def step_values(self, step: int, rng: np.random.Generator) -> dict:

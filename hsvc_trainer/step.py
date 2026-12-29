@@ -27,7 +27,7 @@ class TrainStep:
 
     def __init__(self, net_g, ema_g, net_d, optim_g, optim_d, criterion, env_loss, valley_loss,
                  weights: Dict[str, float], disc_samples: int, content_aug: bool,
-                 precision: str, device: str, splits: int = 1, use_graph: bool = True,
+                 precision: str, device: str, use_graph: bool = True,
                  note: Callable[[str], None] = print):
         self.net_g, self.ema_g, self.net_d = net_g, ema_g, net_d
         self.optim_g, self.optim_d = optim_g, optim_d
@@ -39,7 +39,6 @@ class TrainStep:
         self.cuda = self.device.type == "cuda"
         self.dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(precision)
         self.scaled = precision == "fp16"
-        self.splits = max(1, int(splits))
         self.use_graph = bool(use_graph) and self.cuda
         self.note = note
         self.g_params = [p for p in net_g.parameters() if p.requires_grad]
@@ -147,77 +146,60 @@ class TrainStep:
             scale = 1.0 + 0.05 * torch.randn(content.shape[0], 1, content.shape[-1], device=content.device)
             content = torch.where(aug_on > 0.5, content * scale + 0.025 * torch.randn_like(content), content)
 
-        parts = range(self.splits)
-        size = content.shape[0] // self.splits
-        cut = lambda x, i: x[i * size : (i + 1) * size]
-        self.optim_g.zero_grad(set_to_none=True)
-        self.optim_d.zero_grad(set_to_none=True)
+        size = content.shape[0]
+        self._clear_grads()
+        with self._amp(recording):
+            made = self.net_g(content, f0, vuv, energy, hf_energy, sid, return_bottleneck=True, reduce_artifacts=False)[0]
+        # losses run against a detached copy, each piece frees its memory before the next one starts
+        y = made.detach().float().requires_grad_(True)
         idx = d_start.long() + torch.arange(self.disc_samples, device=wave.device)
-        fakes, leaves = [], []
-        for i in parts:
-            with self._amp(recording):
-                y = self.net_g(cut(content, i), cut(f0, i), cut(vuv, i), cut(energy, i), cut(hf_energy, i), cut(sid, i),
-                               return_bottleneck=True, reduce_artifacts=False)[0]
-            fakes.append(y)
-            # losses run against a detached copy, each piece frees its memory before the next one starts
-            leaves.append(y.detach().float().requires_grad_(True))
-        reals_d = [cut(wave, i).index_select(-1, idx) for i in parts]
+        real_d, fake_d = wave.index_select(-1, idx), y.detach().index_select(-1, idx)
 
-        loss_d = scal.new_zeros(())
-        for i in parts:
-            fake_d = leaves[i].detach().index_select(-1, idx)
-            for disc in self.net_d.discs:
-                with self._amp(recording):
-                    out = disc(torch.cat((reals_d[i], fake_d)), san_training=True)[0]
-                    real, fake = tuple(o[:size] for o in out), tuple(o[size:] for o in out)
-                    part = bigvsan_discriminator_loss([real], [fake])[0] / (heads * self.splits)
-                (part * self.scales["d"]).backward()
-                loss_d = loss_d + part.detach()
+        loss_d = zero = scal.new_zeros(())
+        for disc in self.net_d.discs:
+            with self._amp(recording):
+                out = disc(torch.cat((real_d, fake_d)), san_training=True)[0]
+                real, fake = tuple(o[:size] for o in out), tuple(o[size:] for o in out)
+                part = bigvsan_discriminator_loss([real], [fake])[0] / heads
+            (part * self.scales["d"]).backward()
+            loss_d = loss_d + part.detach()
         norm_d, bad_d = self._update("d", self.optim_d, self.d_params, lrs_d)
         self.net_d.normalize_san_weights()
 
-        total = scal.new_zeros(())
-        kept = {k: scal.new_zeros(()) for k in ("mel", "stft_mag", "stft_sc", "delta", "rms", "silence", "gen", "fm")}
-        self.net_d.requires_grad_(False)
-        for i in parts:
-            y, ref = leaves[i], cut(wave, i)
-            losses = self.criterion(ref, y, energy_db=cut(energy, i))
-            pieces = [
-                lambda: w["mel"] * losses["mel"] + w["stft_mag"] * losses["stft_mag"] + w["stft_sc"] * losses["stft_sc"]
-                + w["delta"] * losses["delta"] + 3.0 * losses["rms"] + 35.0 * losses["silence"],
-                lambda: w["env"] * self.env_loss(y, ref),
-                lambda: w["valley"] * self.valley_loss(y, ref, cut(f0, i)),
-                lambda: 2.5 * compute_sub_f0_noise_loss(y, ref, cut(f0, i), cut(energy, i), self.criterion.sr, self.criterion.hop_in),
-            ]
-            for piece in pieces:
-                part = piece() / self.splits
+        losses = self.criterion(wave, y, energy_db=energy)
+        pieces = [
+            lambda: w["mel"] * losses["mel"] + w["stft_mag"] * losses["stft_mag"] + w["stft_sc"] * losses["stft_sc"]
+            + w["delta"] * losses["delta"] + 3.0 * losses["rms"] + 35.0 * losses["silence"],
+            lambda: w["env"] * self.env_loss(y, wave),
+            lambda: w["valley"] * self.valley_loss(y, wave, f0),
+            lambda: 2.5 * compute_sub_f0_noise_loss(y, wave, f0, energy, self.criterion.sr, self.criterion.hop_in),
+        ]
+        total = l_gen = l_fm = zero
+        for piece in pieces:
+            part = piece()
+            (part * self.scales["g"]).backward()
+            total = total + part.detach()
+        losses = {k: v.detach() for k, v in losses.items()}
+        if run_adv:
+            self.net_d.requires_grad_(False)
+            for disc in self.net_d.discs:
+                with self._amp(recording):
+                    with torch.no_grad():
+                        real_maps = disc(real_d, san_training=False)[1]
+                    out, fake_maps = disc(y.index_select(-1, idx), san_training=False)
+                gen = bigvsan_generator_loss([out])[0] / heads
+                fm = relative_feature_loss([real_maps], [fake_maps]) / heads
+                part = adv_weight * (4.0 * gen + 3.0 * fm)
                 (part * self.scales["g"]).backward()
                 total = total + part.detach()
-            for k in losses:
-                kept[k] = kept[k] + losses[k].detach() / self.splits
-            losses.clear()
-            if run_adv:
-                for disc in self.net_d.discs:
-                    with self._amp(recording):
-                        with torch.no_grad():
-                            real_maps = disc(reals_d[i], san_training=False)[1]
-                        out, fake_maps = disc(y.index_select(-1, idx), san_training=False)
-                    gen = bigvsan_generator_loss([out])[0] / (heads * self.splits)
-                    fm = relative_feature_loss([real_maps], [fake_maps]) / (heads * self.splits)
-                    part = adv_weight * (4.0 * gen + 3.0 * fm)
-                    (part * self.scales["g"]).backward()
-                    total = total + part.detach()
-                    kept["gen"] = kept["gen"] + gen.detach()
-                    kept["fm"] = kept["fm"] + fm.detach()
-                    del real_maps, fake_maps, out, gen, fm, part
-        self.net_d.requires_grad_(True)
-        for y, leaf in zip(fakes, leaves):
-            y.backward(leaf.grad.to(y.dtype))
+                l_gen, l_fm = l_gen + gen.detach(), l_fm + fm.detach()
+            self.net_d.requires_grad_(True)
+        made.backward(y.grad.to(made.dtype))
         norm_g, bad_g = self._update("g", self.optim_g, self.g_params, lrs_g)
         with torch.no_grad():
             diff = torch._foreach_sub(self.ema_src, self.ema_params)
             torch._foreach_mul_(diff, ema_weight)
             torch._foreach_add_(self.ema_params, diff)
-        values = (total, loss_d, kept["gen"], kept["fm"], norm_g, norm_d, kept["mel"], kept["stft_mag"],
-                  kept["stft_sc"], kept["delta"], kept["rms"], kept["silence"], torch.maximum(bad_g, bad_d))
+        values = (total, loss_d, l_gen, l_fm, norm_g, norm_d, losses["mel"], losses["stft_mag"], losses["stft_sc"],
+                  losses["delta"], losses["rms"], losses["silence"], torch.maximum(bad_g, bad_d))
         return torch.stack([v.detach().float() for v in values])

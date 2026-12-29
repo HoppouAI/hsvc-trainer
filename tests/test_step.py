@@ -33,7 +33,7 @@ def batch(size=2):
             0.1 * torch.randn(size, 1, T * HOP), torch.zeros(size, dtype=torch.long)]
 
 
-def build(device, precision="fp32", splits=1, use_graph=False):
+def build(device, precision="fp32", use_graph=False):
     torch.manual_seed(0)
     cfg = HSVCConfig(num_speakers=2, hidden_dim=64, n_enc_layers=2, n_dec_1d_layers=1, n_spec_2d_layers=1, spec_2d_channels=16)
     g = HSVCGenerator(cfg).to(device).train()
@@ -45,7 +45,7 @@ def build(device, precision="fp32", splits=1, use_graph=False):
     valley = HarmonicPeakValleyLoss(SR, HOP).to(device)
     valley.set_f0_range(80.0, 450.0)
     return TrainStep(g, ema, d, og, od, HSVCLoss(SR, HOP).to(device), SubbandEnvelopeLoss(SR).to(device), valley,
-                     WEIGHTS, 32 * HOP, True, precision, device, splits, use_graph)
+                     WEIGHTS, 32 * HOP, True, precision, device, use_graph)
 
 
 def plain_step(s, data, adv):
@@ -85,14 +85,6 @@ def test_piecewise_losses_give_the_same_gradient_as_one_big_loss():
     for a, b in zip(ours.net_g.parameters(), plain.net_g.parameters()):
         if b.grad is not None:
             torch.testing.assert_close(a.grad, b.grad, rtol=1e-2, atol=1e-4)
-
-
-def test_split_batches_run_and_train():
-    s = build("cpu", splits=2)
-    before = [p.detach().clone() for p in s.g_params]
-    m = s(batch(), 0.5, 0.01, True, 960)
-    assert torch.isfinite(m).all()
-    assert any(not torch.equal(a, b) for a, b in zip(before, s.g_params))
 
 
 @needs_cuda
