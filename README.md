@@ -132,7 +132,7 @@ Warning codes: `little_audio`, `noisy_audio`, `clipping_audio`, `dull_audio`, `d
 
 ## How it decides to stop
 
-About 8% of the audio is kept out of training. Every 50 steps the voice rebuilds those clips and the trainer measures how far off they sound. The score is averaged over the last three checks and compared clip by clip, so one odd check cannot end a run. Training stops when nothing improved for a while, or when the score keeps getting worse. The voice that is kept is the latest one that is as good as the best one.
+About 8% of the audio, in short pieces from all over the recordings, is kept out of training. Every 50 steps the voice rebuilds those pieces and the trainer measures how far off they sound. The score is averaged over the last three checks and compared piece by piece, so one odd check cannot end a run. Training stops when nothing improved for a while, or when the score keeps getting worse. The voice that is kept is the latest one that is as good as the best one.
 
 This is a measurement, not a pair of ears. See the benchmarks for how it did on a real voice.
 

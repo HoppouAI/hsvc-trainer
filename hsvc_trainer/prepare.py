@@ -152,7 +152,8 @@ def _blocks(path: str):
     except (MemoryError, GeneratorExit):
         raise
     except Exception as exc:
-        raise Unreadable(str(exc)) from exc
+        print(f"{path}: {exc}", flush=True)
+        raise Unreadable("it could not be read as audio") from exc
 
 
 def summarize(stats: List[dict]) -> dict:
@@ -287,7 +288,7 @@ def prepare(
                     if in_file < 0.25:
                         raise Unreadable("there is no sound in it")
                 except Unreadable as exc:
-                    report.warn("unreadable_file", f"Skipped {os.path.basename(path)}: {exc}")
+                    report.warn("unreadable_file", f"Skipped {os.path.basename(path)}, {exc}.")
                 past += lengths[n]
     finally:
         pack.close()
